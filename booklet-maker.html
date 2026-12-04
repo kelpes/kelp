@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Booklet Maker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+:root{--bg:#faf8f5;--card:#fff;--text:#1f2328;--mute:#6b7280;--line:#e3ded6;--accent:#c2410c;--accent-t:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161412;--card:#201d1a;--text:#f0ece6;--mute:#9a948b;--line:#3a352f;--accent:#fb923c;--accent-t:#1a1008;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161412;--card:#201d1a;--text:#f0ece6;--mute:#9a948b;--line:#3a352f;--accent:#fb923c;--accent-t:#1a1008;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+h1{font:700 1.6rem/1.2 Georgia,"Times New Roman",serif;margin:8px 0 4px}
+p.sub{color:var(--mute);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+#drop{border:2px dashed var(--line);text-align:center;cursor:pointer;padding:28px 12px}
+#drop.over{border-color:var(--accent)}
+#drop b{display:block;font-size:1.05rem}
+#drop span{color:var(--mute);font-size:.9rem}
+label{display:block;font-size:.85rem;color:var(--mute);margin:0 0 4px}
+select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-t);font:600 1rem system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+#info{font-size:.95rem}
+.muted{color:var(--mute);font-size:.88rem}
+.err{color:#dc2626}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:500}
+.scroll{overflow-x:auto;max-height:240px;overflow-y:auto}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Booklet Maker</h1>
+  <p class="sub">Turn any PDF into a print-ready booklet. Print double-sided, fold, staple.</p>
+
+  <div class="card" id="drop" tabindex="0">
+    <b id="dropTitle">Choose a PDF</b>
+    <span>or drag it here. Files never leave your device.</span>
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  </div>
+
+  <div class="card" id="info" hidden></div>
+
+  <div class="card">
+    <div class="grid">
+      <div>
+        <label for="paper">Sheet size</label>
+        <select id="paper">
+          <option value="a4">A4 (landscape)</option>
+          <option value="letter">US Letter (landscape)</option>
+          <option value="auto">Match source (2× width)</option>
+        </select>
+      </div>
+      <div>
+        <label for="bind">Binding</label>
+        <select id="bind">
+          <option value="ltr">Left (most languages)</option>
+          <option value="rtl">Right (Arabic, Hebrew, manga)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <button id="go" disabled>Create booklet PDF</button>
+  <p id="msg" class="muted" style="text-align:center;margin-top:10px"></p>
+
+  <div class="card" id="plan" hidden>
+    <label>Page order (per sheet side)</label>
+    <div class="scroll"><table><thead><tr><th>Sheet</th><th>Side</th><th>Left</th><th>Right</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <p class="muted" style="margin:10px 0 0">Print settings: landscape, 100% scale, double-sided, <b>flip on short edge</b>.</p>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let srcBytes = null, srcName = 'document.pdf', pageCount = 0;
+
+function order(n, rtl){
+  const N = Math.ceil(n/4)*4, sides = [];
+  for(let i=0;i<N/4;i++){
+    const f=[N-1-2*i, 2*i], b=[2*i+1, N-2-2*i];
+    sides.push({sheet:i+1,side:'Front',pair:rtl?[f[1],f[0]]:f});
+    sides.push({sheet:i+1,side:'Back',pair:rtl?[b[1],b[0]]:b});
+  }
+  return {N,sides};
+}
+const label = (p,n) => p>=n ? 'blank' : String(p+1);
+
+function renderPlan(){
+  if(!pageCount) return;
+  const {N,sides} = order(pageCount, $('bind').value==='rtl');
+  const rows = $('rows'); rows.textContent='';
+  for(const s of sides){
+    const tr = document.createElement('tr');
+    [s.sheet,s.side,label(s.pair[0],pageCount),label(s.pair[1],pageCount)].forEach(v=>{
+      const td=document.createElement('td'); td.textContent=v; tr.appendChild(td);
+    });
+    rows.appendChild(tr);
+  }
+  $('plan').hidden=false;
+  const info=$('info');
+  info.textContent = '';
+  const a=document.createElement('div'); a.textContent = srcName;
+  a.style.fontWeight='600';
+  const b=document.createElement('div'); b.className='muted';
+  b.textContent = pageCount+' pages → '+N+' (adds '+(N-pageCount)+' blank) → '+(N/4)+' sheet'+(N/4>1?'s':'')+' of paper';
+  info.append(a,b); info.hidden=false;
+}
+
+async function load(file){
+  $('msg').textContent=''; $('msg').className='muted';
+  if(!file) return;
+  try{
+    const buf = await file.arrayBuffer();
+    const doc = await PDFLib.PDFDocument.load(buf,{ignoreEncryption:true});
+    srcBytes = new Uint8Array(buf); srcName = file.name; pageCount = doc.getPageCount();
+    $('dropTitle').textContent = 'Change PDF';
+    $('go').disabled = false;
+    renderPlan();
+  }catch(e){
+    srcBytes=null; pageCount=0; $('go').disabled=true; $('info').hidden=true; $('plan').hidden=true;
+    $('msg').className='err'; $('msg').textContent='Couldn’t read that PDF. It may be corrupted or password-protected.';
+  }
+}
+
+const drop=$('drop'), fileIn=$('file');
+drop.onclick=()=>fileIn.click();
+drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fileIn.click();}};
+fileIn.onchange=()=>load(fileIn.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');load(e.dataTransfer.files[0]);};
+$('bind').onchange=renderPlan;
+
+$('go').onclick = async ()=>{
+  const btn=$('go'), msg=$('msg');
+  btn.disabled=true; msg.className='muted'; msg.textContent='Building booklet…';
+  try{
+    const {PDFDocument}=PDFLib;
+    const src = await PDFDocument.load(srcBytes,{ignoreEncryption:true});
+    const out = await PDFDocument.create();
+    const embedded = await out.embedPdf(src, src.getPageIndices());
+    const sizes = src.getPages().map(p=>p.getSize());
+    const {sides} = order(pageCount, $('bind').value==='rtl');
+
+    let W,H; const paper=$('paper').value;
+    if(paper==='a4'){W=841.89;H=595.28;}
+    else if(paper==='letter'){W=792;H=612;}
+    else{
+      W = 2*Math.max(...sizes.map(s=>s.width)); H = Math.max(...sizes.map(s=>s.height));
+    }
+    for(const s of sides){
+      const page = out.addPage([W,H]);
+      s.pair.forEach((idx,k)=>{
+        if(idx>=pageCount) return;
+        const {width:pw,height:ph}=sizes[idx];
+        const sc=Math.min((W/2)/pw, H/ph);
+        const dw=pw*sc, dh=ph*sc;
+        page.drawPage(embedded[idx],{
+          x:k*(W/2)+(W/2-dw)/2, y:(H-dh)/2, width:dw, height:dh
+        });
+      });
+    }
+    const bytes = await out.save();
+    const name = srcName.replace(/\.pdf$/i,'')+'-booklet.pdf';
+    const dl = await claude.use('downloads');
+    if(dl){
+      await dl.save({filename:name, data:bytes});
+      msg.textContent='Done. '+sides.length+' sides ready to print.';
+    }else{
+      msg.className='err';
+      msg.textContent='Saving isn’t available in this view. Open the artifact in a browser to download.';
+    }
+  }catch(e){
+    if(e && e.code==='declined'){msg.textContent='Save cancelled.';}
+    else{msg.className='err';msg.textContent='Something went wrong: '+(e&&e.message?e.message:'unknown error');}
+  }finally{btn.disabled=false;}
+};
+</script>
+</body>
+</html>
